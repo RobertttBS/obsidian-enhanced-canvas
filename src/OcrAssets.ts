@@ -84,7 +84,7 @@ export class OcrAssets {
     /** det, rec, dict, wasm, in that order (fresh buffers each call); null if one is missing or unreadable. */
     async load(): Promise<ArrayBuffer[] | null> {
         try {
-            const bufs = await Promise.all(FILES.map((f) => run<ArrayBuffer | undefined>('readonly', (s) => s.get(key(f.name)))));
+            const bufs = await Promise.all(FILES.map((f) => run<unknown>('readonly', (s) => s.get(key(f.name)) as IDBRequest<unknown>)));
             if (bufs.every((b): b is ArrayBuffer => b instanceof ArrayBuffer)) return bufs;
             this.isReady = false; // cleared from outside (Obsidian's data cleared): download again
         } catch (e) {

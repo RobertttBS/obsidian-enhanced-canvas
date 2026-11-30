@@ -1,7 +1,8 @@
 import { App, Modal, TextComponent, ButtonComponent, TFile, Notice, AbstractInputSuggest } from "obsidian";
 import EnhancedCanvas from "../main";
+import { selectCanvasNodes } from "./CanvasUtils";
 import { parseTagQuery, matchesTagQuery } from "./utils";
-import { Canvas, CanvasNode } from "../Canvas";
+import { Canvas, CanvasNode, Position } from "../Canvas";
 
 const NODE_GAP = 20;
 
@@ -53,11 +54,11 @@ class TagSuggest extends AbstractInputSuggest<string> {
 export class AdvancedTagSuggestModal extends Modal {
     private plugin: EnhancedCanvas;
     private canvas: Canvas;
-    private position: { x: number, y: number };
-    private inputComponent: TextComponent;
-    private tagSuggest: TagSuggest;
+    private position: Position;
+    private inputComponent: TextComponent | null = null;
+    private tagSuggest: TagSuggest | null = null;
 
-    constructor(app: App, plugin: EnhancedCanvas, canvas: Canvas, position: { x: number, y: number }) {
+    constructor(app: App, plugin: EnhancedCanvas, canvas: Canvas, position: Position) {
         super(app);
         this.plugin = plugin;
         this.canvas = canvas;
@@ -75,16 +76,18 @@ export class AdvancedTagSuggestModal extends Modal {
 
         const inputContainer = contentEl.createDiv({ cls: "advanced-tag-input-container" });
 
-        this.inputComponent = new TextComponent(inputContainer);
-        this.inputComponent.setPlaceholder("#project #active -#archived");
-        this.tagSuggest = new TagSuggest(this.app, this.inputComponent.inputEl, this.getTags());
+        const input = new TextComponent(inputContainer);
+        input.setPlaceholder("#project #active -#archived");
+        const suggest = new TagSuggest(this.app, input.inputEl, this.getTags());
+        this.inputComponent = input;
+        this.tagSuggest = suggest;
 
         // Enter imports — unless the suggestion popover is open, in which case
         // AbstractInputSuggest's own scope handles it (completes the tag).
         // Both guards are needed because the popover's key handler and this
         // listener can fire in either order.
-        this.inputComponent.inputEl.addEventListener("keydown", (e: KeyboardEvent) => {
-            if (e.key === "Enter" && !e.isComposing && !e.defaultPrevented && !this.tagSuggest.isOpen) {
+        input.inputEl.addEventListener("keydown", (e: KeyboardEvent) => {
+            if (e.key === "Enter" && !e.isComposing && !e.defaultPrevented && !suggest.isOpen) {
                 this.executeImport();
             }
         });
@@ -94,7 +97,7 @@ export class AdvancedTagSuggestModal extends Modal {
             .setCta()
             .onClick(() => this.executeImport());
 
-        this.inputComponent.inputEl.focus();
+        input.inputEl.focus();
     }
 
     /**
@@ -108,7 +111,7 @@ export class AdvancedTagSuggestModal extends Modal {
     }
 
     private executeImport() {
-        const queryStr = this.inputComponent.getValue();
+        const queryStr = this.inputComponent?.getValue() ?? "";
         if (!queryStr.trim()) return;
 
         const query = parseTagQuery(queryStr);
@@ -167,22 +170,16 @@ export class AdvancedTagSuggestModal extends Modal {
             return;
         }
 
-        this.selectNodes(createdNodes);
+        selectCanvasNodes(this.canvas, createdNodes);
         this.canvas.requestSave();
 
         new Notice(`Added ${createdNodes.length} card${createdNodes.length === 1 ? "" : "s"}.`);
     }
 
-    private selectNodes(nodes: CanvasNode[]): void {
-        this.canvas.deselectAll();
-
-        for (const node of nodes) {
-            this.canvas.select(node);
-        }
-    }
-
     onClose() {
         this.tagSuggest?.close();
+        this.tagSuggest = null;
+        this.inputComponent = null;
         this.contentEl.empty();
     }
 }

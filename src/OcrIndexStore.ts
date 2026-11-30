@@ -53,7 +53,10 @@ export class OcrIndexStore<T> {
             cursor.onsuccess = () => {
                 const c = cursor.result;
                 if (!c) return;
-                if (typeof c.key === 'string') entries[c.key] = c.value;
+                if (typeof c.key === 'string') {
+                    const val: unknown = c.value;
+                    entries[c.key] = val as T;
+                }
                 c.continue();
             };
             const migrated = tx.objectStore(META).get(MIGRATED);

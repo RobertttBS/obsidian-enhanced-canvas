@@ -2,14 +2,14 @@ import {
     App,
     CachedMetadata,
     Menu,
-    ItemView,
     Notice,
     SuggestModal
 } from 'obsidian';
 import { AllCanvasNodeData, CanvasEdgeData, CanvasNodeData } from "obsidian/canvas";
 
 import EnhancedCanvas from '../main';
-import { Canvas, CanvasNode, CanvasView } from '../Canvas';
+import { Canvas, CanvasNode } from '../Canvas';
+import { createMockEvent, getActiveCanvas, selectCanvasNodes } from './CanvasUtils';
 import { randomId } from './utils';
 
 const HEADING_LIMIT = 10;
@@ -19,6 +19,8 @@ const DEFAULT_WIDTH = 400;
 const MAX_HEIGHT = 600;
 const GAP_Y = 20;
 const GAP_X = 20;
+const RENDER_TIMEOUT_MS = 2000;
+const FALLBACK_MAX_AUTO_RESIZE_HEIGHT = 1000;
 
 /** Picks the deepest heading level to split down to (Infinity = all levels). */
 class HeadingLevelModal extends SuggestModal<number> {
@@ -59,34 +61,19 @@ export class CanvasExploder {
     }
 
     checkAndAddMenu(menu: Menu, title: string) {
-        const activeView = this.plugin.app.workspace.getActiveViewOfType(ItemView);
-        if (activeView && activeView.getViewType() === "canvas") {
-            const canvas = (activeView as CanvasView).canvas;
+        const canvas = getActiveCanvas(this.plugin.app);
+        if (!canvas || canvas.selection.size !== 1) return;
 
-            if (canvas) {
-                const selection = canvas.selection;
+        const [node] = Array.from(canvas.selection);
+        if (!node) return;
 
-                if (selection.size === 1) {
-                    const node = selection.values().next().value;
-
-                    // File Node
-                    if (node && node.file) {
-                        menu.addItem((item) => {
-                            item
-                                .setTitle(title)
-                                .onClick(() => this.split(canvas, node));
-                        });
-                    }
-                    // Text Node (for editor-menu when editing)
-                    else if (node && node.text !== undefined) {
-                        menu.addItem((item) => {
-                            item
-                                .setTitle(title)
-                                .onClick(() => this.split(canvas, node));
-                        });
-                    }
-                }
-            }
+        // File Node or Text Node (for editor-menu when editing)
+        if (node.file || node.text !== undefined) {
+            menu.addItem((item) => {
+                item
+                    .setTitle(title)
+                    .onClick(() => this.split(canvas, node));
+            });
         }
     }
 
@@ -234,14 +221,14 @@ export class CanvasExploder {
 	/** File-node sections: headings <= maxLevel, plus a preamble entry (no heading) if content precedes them. */
 	private fileSections(cache: CachedMetadata, maxLevel: number): { level: number, heading?: string }[] {
 		// A heading subpath embeds its deeper subheadings too, so dropping them loses nothing.
-		const sections: { level: number, heading?: string }[] = (cache.headings ?? [])
-			.filter((h) => h.level <= maxLevel)
-			.map((h) => ({ level: h.level, heading: h.heading }));
-		if (sections.length === 0) return sections;
+		const kept = (cache.headings ?? []).filter((h) => h.level <= maxLevel);
+		if (kept.length === 0) return [];
+
+		const sections: { level: number, heading?: string }[] = kept.map((h) => ({ level: h.level, heading: h.heading }));
 
 		// Content (or deeper headings) before the first kept heading, frontmatter
 		// excluded, gets its own node, mirroring parseMarkdownHeadings.
-		const firstHeadingLine = cache.headings!.find((h) => h.level <= maxLevel)!.position.start.line;
+		const firstHeadingLine = kept[0].position.start.line;
 		if (cache.sections?.some((s) => s.type !== 'yaml' && s.position.start.line < firstHeadingLine)) {
 			sections.unshift({ level: sections[0].level });
 		}
@@ -274,7 +261,7 @@ export class CanvasExploder {
 		const minLevel = Math.min(...sections.map((s) => s.level));
 
 		const currentData = canvas.getData();
-		const originalData = currentData.nodes.find((n: CanvasNodeData) => n.id === originalNode.id) ?? ({} as Partial<CanvasNodeData>);
+		const originalData: Partial<CanvasNodeData> = currentData.nodes.find((n: CanvasNodeData) => n.id === originalNode.id) ?? {};
 
 		const nodeStack: { level: number, nodeId: string }[] = [];
 		const newNodesData: AllCanvasNodeData[] = [];
@@ -352,13 +339,10 @@ export class CanvasExploder {
 		canvas.setData(currentData);
 		canvas.requestSave(false);
 
-		const newNodeIds = new Set(newNodesData.map(n => n.id));
-		canvas.deselectAll();
-		for (const [id, node] of canvas.nodes) {
-			if (newNodeIds.has(id)) {
-				canvas.select(node);
-			}
-		}
+		const newNodes = newNodesData
+			.map((n) => canvas.nodes.get(n.id))
+			.filter((n): n is CanvasNode => n !== undefined);
+		selectCanvasNodes(canvas, newNodes);
 		canvas.zoomToSelection();
 
 		if (this.plugin.settings.autoResizeOnSplit) {
@@ -387,7 +371,7 @@ export class CanvasExploder {
 		// Content was just set, which queued a render, so onRendered waits for it.
 		// Timeout guards against a render that never completes (e.g. element not laid out).
 		await new Promise<void>((resolve) => {
-			const timer = window.setTimeout(resolve, 2000);
+			const timer = window.setTimeout(resolve, RENDER_TIMEOUT_MS);
 			renderer.onRendered(() => {
 				window.clearTimeout(timer);
 				resolve();
@@ -409,10 +393,7 @@ export class CanvasExploder {
 		const view = canvas.view;
 		const file = view?.file;
 
-		const mockEvent = {
-			preventDefault: () => {},
-			stopPropagation: () => {},
-		};
+		const mockEvent = createMockEvent();
 
 		const leaves = createdNodes
 			.filter((meta) => !meta.isParent)
@@ -444,7 +425,7 @@ export class CanvasExploder {
 		}
 
 		// 2. Measure heights and recalculate stacked Y positions
-		const maxHeight = this.plugin.settings.maxAutoResizeHeight || 1000;
+		const maxHeight = this.plugin.settings.maxAutoResizeHeight || FALLBACK_MAX_AUTO_RESIZE_HEIGHT;
 		let currentY = baseY;
 		const nodeYMap = new Map<string, number>();
 		const nodeHeightMap = new Map<string, number>();
@@ -501,13 +482,10 @@ export class CanvasExploder {
 		}
 
 		// 5. Re-select and zoom to the updated selection bounds
-		const newNodeIds = new Set(createdNodes.map(n => n.id));
-		canvas.deselectAll();
-		for (const [id, node] of canvas.nodes) {
-			if (newNodeIds.has(id)) {
-				canvas.select(node);
-			}
-		}
+		const selectedNodes = createdNodes
+			.map((n) => canvas.nodes.get(n.id))
+			.filter((n): n is CanvasNode => n !== undefined);
+		selectCanvasNodes(canvas, selectedNodes);
 		canvas.zoomToSelection();
 	}
 

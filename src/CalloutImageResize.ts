@@ -11,6 +11,7 @@ import { EditorView } from '@codemirror/view';
 
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'webp', 'avif']);
 const DIM = /^\s*\d+\s*(x\s*\d+\s*)?$/;
+const MIN_IMAGE_WIDTH_PX = 20;
 // ponytail: md destination is `<...>` or paren-free; bare `(a (1).png)` misses and commitWidth bails on the count mismatch.
 const EMBED = /!\[\[([^\]]+?)\]\]|!\[([^\]]*)\]\((\s*<[^>]*>[^)]*|[^)]+)\)/g;
 
@@ -39,7 +40,7 @@ function resizeEmbedText(text: string, width: number): string {
 function sourceImageEmbeds(text: string): { from: number; text: string }[] {
 	const out: { from: number; text: string }[] = [];
 	for (const m of text.matchAll(EMBED)) {
-		const dest = m[3]?.trim();
+		const dest = m[3]?.trim() ?? '';
 		const target = m[1] ?? (dest.startsWith('<') ? dest.slice(1, dest.indexOf('>')) : dest.split(/\s/)[0]);
 		if (m[3] && target.includes('://')) continue; // external URLs render as plain <img>
 		if (isImagePath(target)) out.push({ from: m.index, text: m[0] });
@@ -90,6 +91,9 @@ function startResize(evt: PointerEvent, corner: HTMLElement, callout: HTMLElemen
 	const max = (embed.closest<HTMLElement>('.callout-content') ?? root).clientWidth;
 	const scale = rect.width / img.offsetWidth || 1; // canvas zoom: client px → layout px
 	const origWidth = img.getAttribute('width');
+	const win = corner.win;
+	let pendingFrame = 0;
+	let latestWidth: number | null = null;
 	let moved = false;
 	try { corner.setPointerCapture(evt.pointerId); } catch { /* same as core: capture is best-effort */ }
 	embed.addClass('is-resizing');
@@ -98,17 +102,32 @@ function startResize(evt: PointerEvent, corner: HTMLElement, callout: HTMLElemen
 	const onMove = (e: PointerEvent) => {
 		moved = true;
 		const w = Math.max(Math.abs(e.clientX - rect.left), Math.abs(e.clientY - rect.top) * ratio) / scale;
-		img.width = Math.round(Math.min(Math.max(w, 20), max));
+		latestWidth = Math.round(Math.min(Math.max(w, MIN_IMAGE_WIDTH_PX), max));
+		if (!pendingFrame) {
+			pendingFrame = win.requestAnimationFrame(() => {
+				pendingFrame = 0;
+				if (latestWidth !== null) img.width = latestWidth;
+			});
+		}
 	};
 	const onUp = (e: PointerEvent) => {
 		corner.removeEventListener('pointermove', onMove);
 		corner.removeEventListener('pointerup', onUp);
 		corner.removeEventListener('pointercancel', onUp);
+		if (pendingFrame) {
+			win.cancelAnimationFrame(pendingFrame);
+			pendingFrame = 0;
+		}
 		embed.removeClass('is-resizing');
 		if (!moved) return;
-		if (e.type === 'pointerup') commitWidth(callout, root, embed, Math.round(img.clientWidth));
-		else if (origWidth === null) img.removeAttribute('width');
-		else img.setAttribute('width', origWidth);
+		if (e.type === 'pointerup') {
+			if (latestWidth !== null) img.width = latestWidth;
+			commitWidth(callout, root, embed, Math.round(img.clientWidth));
+		} else if (origWidth === null) {
+			img.removeAttribute('width');
+		} else {
+			img.setAttribute('width', origWidth);
+		}
 	};
 	corner.addEventListener('pointermove', onMove);
 	corner.addEventListener('pointerup', onUp);
@@ -119,14 +138,16 @@ export function registerCalloutImageResize(plugin: Plugin) {
 	if (Platform.isMobile) return; // core has no resize corner on mobile either
 
 	plugin.registerMarkdownPostProcessor((el, ctx) => {
-		const callout = (ctx as unknown as { containerEl?: HTMLElement }).containerEl;
+		const callout = ctx.containerEl;
 		if (!callout?.classList.contains('cm-callout')) return; // Live Preview callout widget only
 
 		// Runs before core loads the embeds, so tag by `src` and add the corner on hover.
 		for (const embed of domImageEmbeds(el)) embed.addClass('interactive-child', 'enhanced-canvas-callout-image');
 
 		el.addEventListener('pointerover', (evt) => {
-			const embed = (evt.target as HTMLElement).closest?.<HTMLElement>('.enhanced-canvas-callout-image');
+			const target = evt.target;
+			if (!target || !('closest' in target) || typeof target.closest !== 'function') return;
+			const embed = (target as Element).closest<HTMLElement>('.enhanced-canvas-callout-image');
 			if (!embed || embed.querySelector(':scope > .image-resize-corner')) return;
 			const corner = embed.createDiv('image-resize-corner');
 			corner.addEventListener('pointerdown', (e) => startResize(e, corner, callout, el, embed));

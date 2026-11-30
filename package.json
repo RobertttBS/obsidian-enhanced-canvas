@@ -1,7 +1,7 @@
 {
-	"name": "obsidian-sample-plugin",
-	"version": "1.0.0",
-	"description": "This is a sample plugin for Obsidian (https://obsidian.md)",
+	"name": "enhanced-canvas",
+	"version": "1.0.43",
+	"description": "When creating links on Canvas, automatically add properties and Markdown links to notes. A command automatically creates canvas links based on Markdown links, and it adjusts all links to use the shortest path.",
 	"main": "main.js",
 	"scripts": {
 		"dev": "node esbuild.config.mjs",
@@ -9,9 +9,10 @@
 		"build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production"
 	},
 	"keywords": [],
-	"author": "",
+	"author": "RobertttBS",
 	"license": "MIT",
 	"devDependencies": {
+		"@codemirror/view": "^6.43.13",
 		"@types/node": "^16.11.6",
 		"esbuild": "^0.28.2",
 		"eslint": "^9.39.5",
@@ -24,7 +25,6 @@
 		"typescript-eslint": "^8.73.0"
 	},
 	"dependencies": {
-		"@codemirror/view": "^6.43.13",
 		"monkey-around": "^3.0.0"
 	}
 }

@@ -38,7 +38,7 @@ name, different type — the most common bug when editing node code.
   `docs/agent/architecture.md` → "Two node concepts".
 
 ### #2 — Frontmatter-sync invariants (silent data loss)
-Five load-bearing rules: cleanup runs **before** flipping `enableFrontmatter` off;
+Five load-bearing rules: turning off flips `enableFrontmatter` **before** the flag-ignoring cleanup sweep;
 `canvas` key precedes per-canvas keys (`ensureCanvasKeyOrder` in every write
 callback); all edge syncs go through the **debounced queue**; the metadata cache
 only gates *whether* a sync runs, decisions read real frontmatter in the callback;

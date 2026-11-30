@@ -1,8 +1,9 @@
-import { App, ItemView, Menu, Modal, Notice, Setting, TFile } from 'obsidian';
+import { App, Menu, Modal, Notice, Setting, TFile } from 'obsidian';
 import { around } from 'monkey-around';
 
 import EnhancedCanvas from '../main';
 import { Canvas, CanvasNode, CanvasView } from '../Canvas';
+import { getActiveCanvas, getAnyCanvas, isCanvasView, isRecord } from './CanvasUtils';
 import { OcrLine, drawOcrBoxes } from './ImageTextSearch';
 import { matchesTextQuery, normalizeText, parseTextQuery, queryTerms } from './utils';
 
@@ -15,7 +16,7 @@ const HIGHLIGHT_NAME = 'ec-find';
 // TS 4.7's DOM lib predates the CSS Custom Highlight API.
 interface HighlightLike { add(range: Range): void; delete(range: Range): boolean }
 type HighlightWindow = Window & {
-    CSS: { highlights?: Map<string, HighlightLike> };
+    CSS?: { highlights?: Map<string, HighlightLike> };
     Highlight?: new () => HighlightLike;
 };
 
@@ -63,7 +64,6 @@ class FindQueryModal extends Modal {
  * rest, and zooms to fit the hits.
  */
 export class CanvasFind {
-    // ponytail: a canvas closed mid-find stays here until the next find/unload; fine at this size.
     private sessions = new Map<Canvas, FindSession>();
 
     constructor(private plugin: EnhancedCanvas) {}
@@ -71,12 +71,13 @@ export class CanvasFind {
     register() {
         const plugin = this.plugin;
         plugin.register(() => this.sessions.forEach((_, canvas) => this.clear(canvas)));
+        plugin.registerEvent(plugin.app.workspace.on('layout-change', () => this.pruneClosedSessions()));
 
         plugin.addCommand({
             id: 'find-in-canvas',
             name: 'Find in canvas (selected text or link)',
             checkCallback: (checking) => {
-                const canvas = this.activeCanvas();
+                const canvas = getActiveCanvas(this.plugin.app);
                 if (!canvas) return false;
                 if (!checking) this.open(canvas);
                 return true;
@@ -87,11 +88,12 @@ export class CanvasFind {
         // showSearch(), else the view's. Canvas has none, so give it one: editing a
         // card keeps markdown search, the canvas itself gets find. No hotkey conflict.
         plugin.registerLazyPatcher(() => {
-            const view = plugin.app.workspace.getLeavesOfType('canvas')
-                .find((l) => (l.view as CanvasView)?.canvas != null)?.view as CanvasView | undefined;
-            if (!view) return false;
-            const openFind = (canvas: Canvas) => this.open(canvas);
-            plugin.register(around(view.constructor.prototype, {
+            const canvas = getAnyCanvas(plugin.app);
+            if (!canvas) return false;
+            const proto = Reflect.getPrototypeOf(canvas.view);
+            if (!isRecord(proto)) return false;
+            const openFind = (c: Canvas) => this.open(c);
+            plugin.register(around(proto as Required<Pick<CanvasView, 'showSearch'>>, {
                 showSearch: () => function (this: CanvasView) { if (this.canvas) openFind(this.canvas); },
             }));
             return true;
@@ -101,7 +103,7 @@ export class CanvasFind {
             id: 'clear-find-in-canvas',
             name: 'Clear find highlights',
             checkCallback: (checking) => {
-                const canvas = this.activeCanvas();
+                const canvas = getActiveCanvas(this.plugin.app);
                 if (!canvas || !this.sessions.has(canvas)) return false;
                 if (!checking) this.clear(canvas);
                 return true;
@@ -111,7 +113,7 @@ export class CanvasFind {
         // Right-click selected text while editing a card.
         plugin.registerEvent(
             plugin.app.workspace.on('editor-menu', (menu: Menu, editor) => {
-                const canvas = this.activeCanvas();
+                const canvas = getActiveCanvas(this.plugin.app);
                 const selection = editor.getSelection().trim();
                 if (!canvas || !selection) return;
                 menu.addItem((item) => item
@@ -122,19 +124,28 @@ export class CanvasFind {
         );
     }
 
+    /** Has an open tab. Not `isConnected`: the DOM can blink detached while a tab moves. */
+    private isOpen(canvas: Canvas): boolean {
+        return this.plugin.app.workspace.getLeavesOfType('canvas').some((l) => isCanvasView(l.view) && l.view.canvas === canvas);
+    }
+
+    private pruneClosedSessions() {
+        for (const [canvas, session] of Array.from(this.sessions)) {
+            // Closed, or moved to another window: its highlights are registered in the old one.
+            if (!this.isOpen(canvas) || canvas.view?.containerEl?.win !== session.win) {
+                this.clear(canvas);
+            }
+        }
+    }
+
     private open(canvas: Canvas) {
         const selection = this.plugin.app.workspace.activeEditor?.editor?.getSelection().trim();
         if (selection) void this.find(canvas, selection, true);
         else new FindQueryModal(this.plugin.app, (q) => void this.find(canvas, q)).open();
     }
 
-    private activeCanvas(): Canvas | null {
-        const view = this.plugin.app.workspace.getActiveViewOfType(ItemView);
-        return view?.getViewType() === 'canvas' ? (view as CanvasView).canvas ?? null : null;
-    }
-
     clear(canvas: Canvas) {
-        canvas.view.containerEl.removeClass(ACTIVE_CLASS);
+        canvas.view?.containerEl?.removeClass(ACTIVE_CLASS);
         const session = this.sessions.get(canvas);
         if (!session) return;
         this.sessions.delete(canvas);
@@ -143,7 +154,7 @@ export class CanvasFind {
         session.observer.disconnect();
         session.offClick();
         session.win.cancelAnimationFrame(session.frame);
-        const highlight = session.win.CSS.highlights?.get(HIGHLIGHT_NAME);
+        const highlight = session.win.CSS?.highlights?.get(HIGHLIGHT_NAME);
         session.ranges.forEach((r) => highlight?.delete(r));
     }
 
@@ -155,7 +166,7 @@ export class CanvasFind {
      */
     private startSession(canvas: Canvas, hits: CanvasNode[], ocr: Map<CanvasNode, OcrLine[]>, target: TFile | null, terms: string[], sourcePath: string) {
         const win = canvas.view.containerEl.win as HighlightWindow;
-        const registry = win.CSS.highlights;
+        const registry = win.CSS?.highlights;
         let hl = registry?.get(HIGHLIGHT_NAME);
         if (!hl && registry && win.Highlight) registry.set(HIGHLIGHT_NAME, hl = new win.Highlight());
 
@@ -248,8 +259,29 @@ export class CanvasFind {
         // Walk the JSON nodes: here node.file is a path string, not a TFile.
         const hitIds: string[] = [];
         const ocrLines = new Map<string, OcrLine[]>();
-        if (!target) await this.plugin.imageText.refresh(); // link search never reads image text
-        for (const data of canvas.getData().nodes) {
+        const nodes = canvas.getData().nodes;
+        const mdContents = new Map<string, string>();
+        if (!target) {
+            const mdFiles = new Map<string, TFile>();
+            for (const data of nodes) {
+                if (data.type !== 'file') continue;
+                const file = vault.getAbstractFileByPath(data.file);
+                if (file instanceof TFile && file.extension === 'md' && !mdFiles.has(file.path)) {
+                    mdFiles.set(file.path, file);
+                }
+            }
+            await Promise.all([
+                this.plugin.imageText.refresh(), // link search never reads image text
+                ...Array.from(mdFiles.values()).map(async (file) => {
+                    try {
+                        mdContents.set(file.path, await vault.cachedRead(file));
+                    } catch {
+                        mdContents.set(file.path, '');
+                    }
+                }),
+            ]);
+        }
+        for (const data of nodes) {
             let hit = false;
             if (data.type === 'text') {
                 hit = target
@@ -265,7 +297,7 @@ export class CanvasFind {
                 } else {
                     // Name, note text and image text count as one text, so terms may match in any of them.
                     const ocr = this.plugin.imageText.textOf(file.path);
-                    hit = matches(file.basename, file.extension === 'md' ? await vault.cachedRead(file) : '', ocr?.norm.join('\n') ?? '');
+                    hit = matches(file.basename, file.extension === 'md' ? (mdContents.get(file.path) ?? '') : '', ocr?.norm.join('\n') ?? '');
                     const lines = hit && ocr ? ocr.lines.filter((_, i) => terms.some((t) => ocr.norm[i].includes(t))) : [];
                     if (lines.length) ocrLines.set(data.id, lines);
                 }
@@ -279,6 +311,7 @@ export class CanvasFind {
 
         // Clear again after the awaits: an overlapping find may have started a session meanwhile.
         this.clear(canvas);
+        if (!canvas.view?.containerEl || !this.isOpen(canvas)) return;
         const hits = hitIds.map((id) => canvas.nodes.get(id)).filter((n): n is CanvasNode => n !== undefined);
         if (hits.length === 0) {
             new Notice(`No cards match "${query}".`);
@@ -287,7 +320,11 @@ export class CanvasFind {
 
         canvas.view.containerEl.addClass(ACTIVE_CLASS);
         for (const node of hits) node.nodeEl.addClass(HIT_CLASS);
-        const ocr = new Map(hits.filter((n) => ocrLines.has(n.id)).map((n) => [n, ocrLines.get(n.id) as OcrLine[]]));
+        const ocr = new Map<CanvasNode, OcrLine[]>();
+        for (const n of hits) {
+            const lines = ocrLines.get(n.id);
+            if (lines) ocr.set(n, lines);
+        }
         this.startSession(canvas, hits, ocr, target, terms, sourcePath);
 
         const boxes = hits.map((n) => n.getBBox());

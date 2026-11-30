@@ -1,7 +1,7 @@
 import type { TFile } from 'obsidian';
 import workerSource from 'ocr-worker-source';
 import type EnhancedCanvas from '../main';
-import type { OcrLine } from './ImageTextSearch';
+import type { OcrLine } from './OcrTypes';
 import { OcrAssets } from './OcrAssets';
 
 /**

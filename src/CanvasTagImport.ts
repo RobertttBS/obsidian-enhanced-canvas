@@ -1,17 +1,14 @@
 import {
-    ItemView,
     Menu,
 } from "obsidian";
 import { around } from "monkey-around";
 
 import EnhancedCanvas from "../main";
-import { Canvas, CanvasView } from "../Canvas";
+import { Canvas, Position } from "../Canvas";
+import { getAnyCanvas, isRecord } from "./CanvasUtils";
 import { AdvancedTagSuggestModal } from "./AdvancedTagSuggestModal";
 
-type Position = {
-    x: number;
-    y: number;
-};
+type ShowCreationMenuFn = (this: Canvas, menu: Menu, position: Position, ...args: unknown[]) => unknown;
 
 /**
  * Adds a Canvas context-menu action for importing all markdown files that match
@@ -33,15 +30,17 @@ export class CanvasTagImport {
     private patchCanvasCreationMenu(): boolean {
         if (this.patched) return true;
 
-        const canvas = this.getAnyCanvas();
-        if (!canvas?.constructor?.prototype?.showCreationMenu) return false;
+        const canvas = getAnyCanvas(this.plugin.app);
+        if (!canvas) return false;
+        const proto = Reflect.getPrototypeOf(canvas);
+        if (!isRecord(proto) || typeof proto.showCreationMenu !== "function") return false;
 
         const plugin = this.plugin;
         const addMenuItem = (menu: Menu, c: Canvas, position: Position) => this.addMenuItem(menu, c, position);
-        const uninstall = around(canvas.constructor.prototype, {
-            showCreationMenu: (next: (menu: Menu, position: Position, ...args: unknown[]) => unknown) => {
+        const uninstall = around(proto as { showCreationMenu: ShowCreationMenuFn }, {
+            showCreationMenu: (next: ShowCreationMenuFn) => {
                 return function(this: Canvas, menu: Menu, position: Position, ...args: unknown[]) {
-                    const result = next.call(this, menu, position, ...args);
+                    const result = Reflect.apply(next, this, [menu, position, ...args]);
                     addMenuItem(menu, this, position);
                     return result;
                 };
@@ -51,13 +50,6 @@ export class CanvasTagImport {
         plugin.register(uninstall);
         this.patched = true;
         return true;
-    }
-
-    private getAnyCanvas(): Canvas | null {
-        const canvasView = this.plugin.app.workspace.getLeavesOfType("canvas")?.[0]?.view as ItemView | undefined;
-        if (!canvasView || canvasView.getViewType() !== "canvas") return null;
-
-        return (canvasView as CanvasView).canvas;
     }
 
     private addMenuItem(menu: Menu, canvas: Canvas, position: Position): void {

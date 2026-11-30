@@ -66,7 +66,7 @@ Every "no" must be deliberate and stated:
    helper often has several callers a few hundred lines apart.)
 4. Does something already in `utils.ts`/`main.ts` do this? Reuse beats new.
 5. Touched a frontmatter write path? Are all five invariants still held
-   (order / debounce / cache-as-gate / basename matching / cleanup-before-flip)? A miss here silently
+   (order / debounce / cache-as-gate / basename matching / flip-before-cleanup)? A miss here silently
    corrupts user notes — this is below-floor, not a nice-to-have.
 6. Tree still builds (`npm run dev` starts clean)?
 - ✅ YES floor-pass: bugfix in `writeLinkSet` + grepped its 3 callers, all compatible +

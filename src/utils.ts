@@ -102,18 +102,19 @@ export function matchesTagQuery(file: TFile, query: TagQuery, metadataCache: Met
     if (!cache) return false;
 
     // getAllTags merges frontmatter (`tags`/`tag`, comma-separated or array) and inline tags.
-    const fileTags = [...(getAllTags(cache) || [])];
+    const rawTags = getAllTags(cache);
+    if (!rawTags || rawTags.length === 0) return false;
+
+    // Pre-normalize file tags once per file (lowercase and strip # prefix).
+    const normalizedFileTags = rawTags.map(t => (t.startsWith("#") ? t.substring(1) : t).toLowerCase());
 
     // Match if ANY group matches (OR logic)
-    return query.some(group => matchesGroup(fileTags, group));
+    return query.some(group => matchesNormalizedGroup(normalizedFileTags, group));
 }
 
-function matchesGroup(fileTags: string[], group: TagGroup): boolean {
+function matchesNormalizedGroup(normalizedFileTags: string[], group: TagGroup): boolean {
     // Safety: ensure we have something to include
     if (group.include.length === 0) return false;
-
-    // Pre-normalize file tags for efficiency (lowercase and strip # prefix)
-    const normalizedFileTags = fileTags.map(t => (t.startsWith("#") ? t.substring(1) : t).toLowerCase());
 
     // All include tags must be present (or their children)
     const allIncluded = group.include.every(qTag =>

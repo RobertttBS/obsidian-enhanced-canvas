@@ -9,8 +9,13 @@ import {
 } from "obsidian";
 
 import EnhancedCanvas from '../main';
-import { AllCanvasNodeData, CanvasData, CanvasView } from '../Canvas';
+import { AllCanvasNodeData, CanvasData } from '../Canvas';
+import { isCanvasView, isRecord, parseJsonUnknown } from './CanvasUtils';
 import { randomId } from './utils';
+
+const DEFAULT_NODE_X = -200;
+const DEFAULT_NODE_Y = -200;
+const NODE_GAP = 100;
 
 /**
  * Orchestrates the workflow for pushing active markdown context into Canvas workspaces, 
@@ -91,54 +96,87 @@ export class SendToCanvas {
     async addFileNodeToCanvas(targetFile: TFile, canvasFile: TFile): Promise<void> {
         if (!canvasFile || !canvasFile.name) return;
 
-        let canvasData: CanvasData;
-        const canvasLeaves = this.plugin.app.workspace.getLeavesOfType('canvas');
-        const openLeaf = canvasLeaves.find(leaf => (leaf.view as CanvasView).file?.path === canvasFile.path);
-        const canvasView = openLeaf ? (openLeaf.view as CanvasView) : null;
+        const openLeaf = this.plugin.app.workspace.getLeavesOfType('canvas').find(
+            (leaf) => isCanvasView(leaf.view) && leaf.view.file?.path === canvasFile.path
+        );
+        const openCanvas = openLeaf && isCanvasView(openLeaf.view) ? openLeaf.view.canvas : null;
 
-        if (canvasView && canvasView.canvas) {
-            canvasData = canvasView.canvas.getData();
-        } else {
-            const canvasContent = await this.plugin.app.vault.read(canvasFile);
-            try {
-                canvasData = JSON.parse(canvasContent || '{"nodes":[], "edges":[]}');
-            } catch (e) {
-                new Notice(`Error reading Canvas JSON for ${canvasFile.name}.`);
-                console.error("Canvas JSON Parse Error:", e);
+        if (openCanvas) {
+            const canvasData: CanvasData = openCanvas.getData();
+            if (!Array.isArray(canvasData.nodes)) canvasData.nodes = [];
+            if (!Array.isArray(canvasData.edges)) canvasData.edges = [];
+
+            const existingNode = canvasData.nodes.find((node) => node.type === 'file' && node.file === targetFile.path);
+            if (existingNode) {
+                new Notice(`${targetFile.basename} already exists in Canvas.`);
                 return;
             }
+
+            const newNode = this.createNodeAtBottom(targetFile, canvasData.nodes);
+            canvasData.nodes.push(newNode);
+
+            try {
+                openCanvas.setData(canvasData);
+                // setData already pushed the undo snapshot.
+                openCanvas.requestSave(false);
+
+                // Basename-matched and idempotent; for an open canvas the addNode patch already queued the same write.
+                this.plugin.addProperty({ file: targetFile.path }, canvasFile);
+                new Notice(`Added ${targetFile.basename} to Canvas: ${canvasFile.basename}`);
+            } catch (e) {
+                new Notice(`Failed to add to Canvas: ${canvasFile.name}`);
+                console.error("Canvas Modify Error:", e);
+            }
+            return;
         }
 
-        if (!Array.isArray(canvasData.nodes)) canvasData.nodes = [];
-        if (!Array.isArray(canvasData.edges)) canvasData.edges = [];
+        const result: { outcome: 'added' | 'exists' | 'invalid' } = { outcome: 'added' };
+        try {
+            await this.plugin.app.vault.process(canvasFile, (canvasContent) => {
+                let parsed: unknown;
+                try {
+                    parsed = parseJsonUnknown(canvasContent || '{"nodes":[], "edges":[]}');
+                } catch (e) {
+                    console.error("Canvas JSON Parse Error:", e);
+                    result.outcome = 'invalid';
+                    return canvasContent;
+                }
+                if (!isRecord(parsed)) {
+                    result.outcome = 'invalid';
+                    return canvasContent;
+                }
 
-        const existingNode = canvasData.nodes.find(node => node.type === 'file' && node.file === targetFile.path);
-        if (existingNode) {
+                const rawNodes: unknown[] = Array.isArray(parsed.nodes) ? (parsed.nodes as unknown[]) : [];
+                const rawEdges: unknown[] = Array.isArray(parsed.edges) ? (parsed.edges as unknown[]) : [];
+                const exists = rawNodes.some((node) => isRecord(node) && node.type === 'file' && node.file === targetFile.path);
+                if (exists) {
+                    result.outcome = 'exists';
+                    return canvasContent;
+                }
+
+                const positionedNodes = rawNodes.filter(isRecord);
+                const newNode = this.createNodeAtBottom(targetFile, positionedNodes);
+                result.outcome = 'added';
+                return JSON.stringify({ ...parsed, nodes: [...rawNodes, newNode], edges: rawEdges }, null, '\t'); // Obsidian's own canvas indentation
+            });
+        } catch (e) {
+            new Notice(`Failed to add to Canvas: ${canvasFile.name}`);
+            console.error("Canvas Modify Error:", e);
+            return;
+        }
+
+        if (result.outcome === 'invalid') {
+            new Notice(`Error reading Canvas JSON for ${canvasFile.name}.`);
+            return;
+        }
+        if (result.outcome === 'exists') {
             new Notice(`${targetFile.basename} already exists in Canvas.`);
             return;
         }
 
-        const newNode = this.createNodeAtBottom(targetFile, canvasData.nodes);
-        canvasData.nodes.push(newNode);
-
-        try {
-            if (canvasView && canvasView.canvas) {
-                canvasView.canvas.setData(canvasData);
-                // setData already pushed the undo snapshot.
-                canvasView.canvas.requestSave(false);
-            } else {
-                const updatedContent = JSON.stringify(canvasData, null, '\t'); // Obsidian's own canvas indentation
-                await this.plugin.app.vault.modify(canvasFile, updatedContent);
-            }
-
-            // Basename-matched and idempotent; for an open canvas the addNode patch already queued the same write.
-            this.plugin.addProperty({ file: targetFile.path }, canvasFile);
-
-            new Notice(`Added ${targetFile.basename} to Canvas: ${canvasFile.basename}`);
-        } catch (e) {
-            new Notice(`Failed to add to Canvas: ${canvasFile.name}`);
-            console.error("Canvas Modify Error:", e);
-        }
+        // Closed canvas: no addNode patch runs, so this is the only frontmatter write.
+        this.plugin.addProperty({ file: targetFile.path }, canvasFile);
+        new Notice(`Added ${targetFile.basename} to Canvas: ${canvasFile.basename}`);
     }
 
     /**
@@ -148,23 +186,28 @@ export class SendToCanvas {
      * @param existingNodes - The existing nodes in the canvas.
      * @returns The new node.
      */
-    createNodeAtBottom(file: TFile, existingNodes: AllCanvasNodeData[]): AllCanvasNodeData {
+    createNodeAtBottom(file: TFile, existingNodes: readonly { y?: unknown; height?: unknown }[]): AllCanvasNodeData {
         const id = randomId();
-        const WIDTH  = this.plugin.settings.defaultFileNodeWidth;
-        const HEIGHT = this.plugin.settings.defaultFileNodeHeight;
-        const GAP = 100;
-        const DEFAULT_X = -200;
+        const width = this.plugin.settings.defaultFileNodeWidth;
+        const height = this.plugin.settings.defaultFileNodeHeight;
 
-        const startY = existingNodes.length > 0
-            ? Math.max(...existingNodes.map(node => node.y + node.height)) + GAP
-            : -200;
+        const bottomEdges = existingNodes
+            .filter((node): node is { y: number; height: number } =>
+                typeof node.y === 'number' && Number.isFinite(node.y) &&
+                typeof node.height === 'number' && Number.isFinite(node.height)
+            )
+            .map((node) => node.y + node.height);
+
+        const startY = bottomEdges.length > 0
+            ? Math.max(...bottomEdges) + NODE_GAP
+            : DEFAULT_NODE_Y;
 
         return {
             id: id,
-            x: DEFAULT_X,
+            x: DEFAULT_NODE_X,
             y: startY,
-            width: WIDTH,
-            height: HEIGHT,
+            width: width,
+            height: height,
             type: "file",
             file: file.path,
         };
@@ -182,7 +225,7 @@ export class SendToCanvas {
                 this.statusBarItemEl = this.plugin.addStatusBarItem();
                 this.statusBarItemEl.addClass("scs-status-canvas");
                 
-                this.plugin.registerDomEvent(this.statusBarItemEl, 'click', this.handleStatusBarClick.bind(this));
+                this.plugin.registerDomEvent(this.statusBarItemEl, 'click', (evt) => this.handleStatusBarClick(evt));
             }
             
             this.statusBarItemEl.empty();

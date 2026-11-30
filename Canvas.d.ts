@@ -1,9 +1,20 @@
-import { ItemView, TFile } from "obsidian"
+import { EventRef, ItemView, Menu, TFile } from "obsidian"
 import type { CanvasData } from "obsidian/canvas"
 
 export type { AllCanvasNodeData, CanvasData, CanvasEdgeData, CanvasNodeData } from "obsidian/canvas"
 
 declare module "obsidian" {
+  interface App {
+    /** Per-vault identifier used by Obsidian to key localStorage. */
+    appId?: string
+  }
+  interface Workspace {
+    on(name: 'canvas:node-menu', callback: (menu: Menu, node: CanvasNode) => unknown, ctx?: unknown): EventRef
+  }
+  interface MarkdownPostProcessorContext {
+    /** Container element (e.g. `.cm-callout`) when post-processing a Live Preview widget. */
+    containerEl?: HTMLElement
+  }
   interface MetadataCache {
     getBacklinksForFile(file: TFile): { data: Map<string, unknown[]> }
     /** Includes parent tags of nested tags; skips "Excluded files". */
@@ -72,6 +83,8 @@ export interface Canvas {
   // Custom flag set by the clear() patch so node/edge removal hooks can skip
   // cleanup during a full canvas clear.
   isClearing?: boolean
+  clear?(): void
+  showCreationMenu?(menu: Menu, pos: Position, ...args: unknown[]): unknown
 }
 
 export interface CanvasConfig {
@@ -82,6 +95,7 @@ export interface CanvasConfig {
 export interface CanvasView extends ItemView {
   file: TFile
   canvas: Canvas
+  showSearch?(): void
 }
 
 export interface CanvasNode {
@@ -118,6 +132,8 @@ export interface CanvasNode {
   autoHeightEnabled?: boolean
   _autoHeightTimer?: number | null
   onResizeDblclick?(event: unknown, direction: string): void
+  onResizePointerdown?(event: unknown, direction: string): void
+  blur?(): void
   moveAndResize(bbox: Position & Size): void
   getBBox(): BBox
 }
@@ -131,4 +147,5 @@ export interface CanvasEdge {
   to: {
     node: CanvasNode
   }
+  update?(): void
 }
