@@ -1,6 +1,6 @@
 {
 	"name": "enhanced-canvas",
-	"version": "1.0.43",
+	"version": "1.0.44",
 	"description": "When creating links on Canvas, automatically add properties and Markdown links to notes. A command automatically creates canvas links based on Markdown links, and it adjusts all links to use the shortest path.",
 	"main": "main.js",
 	"scripts": {
