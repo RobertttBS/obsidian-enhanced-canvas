@@ -81,10 +81,12 @@ Load-bearing rules — all five cause silent user-data loss if broken:
   edge; an immediate sync mid-import sees partial data and strips valid links, and
   debouncing removals (re-checking live `canvas.getData()` connectivity at flush time)
   preserves links on remove-then-readd. Queued removals are keyed by the `.canvas`
-  path at enqueue time; if the tab now shows another file (or none) at flush, the
+  `TFile` at enqueue time (its path and basename follow a rename/move, so the property
+  key is read at flush); if the tab now shows another file (or none) at flush, the
   connectivity check reads that `.canvas` file from disk instead (unloading the view
   saved it; a stale read still lists the edge, so it keeps the link — never strips a
-  valid one). Skipped only if the file is gone. The auto-link edge patch only queues an
+  valid one). A read or parse failure skips that canvas only (links kept, the others
+  still flush). Skipped if the file was deleted. The auto-link edge patch only queues an
   update when an edge's **endpoints** change (geometry-only `edge.update()` calls are
   ignored via `edgeConnectivity`). `dispose()` cancels both debouncers on unload.
 - **Cache is a gate, not a source:** the metadata cache only decides *whether* a

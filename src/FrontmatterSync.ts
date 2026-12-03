@@ -130,8 +130,9 @@ export class FrontmatterSync {
 	private unloaded = false;
 	private pendingCleanup: Promise<string[]> | undefined = undefined;
 	private pendingEdgeUpdates = new Set<CanvasEdge>();
-	// Keyed by the .canvas path at enqueue time: a tab can switch files or close before the flush.
-	private pendingEdgeRemovals = new Map<string, { canvas: Canvas; byFrom: Map<string, Set<string>> }>();
+	// Keyed by the .canvas TFile at enqueue time: a tab can switch files or close before the flush,
+	// and the TFile's path follows a rename/move, so a renamed canvas is still found.
+	private pendingEdgeRemovals = new Map<TFile, { canvas: Canvas; byFrom: Map<string, Set<string>> }>();
 	private flushEdgeUpdates: Debouncer<[], void>;
 	private flushEdgeRemovals: Debouncer<[], void>;
 
@@ -637,13 +638,16 @@ export class FrontmatterSync {
 		const targetCanvas = edge?.canvas ?? canvas;
 		const fromFilePath = edge?.from?.node?.filePath;
 		const toFilePath = edge?.to?.node?.filePath;
-		const canvasPath = targetCanvas?.view?.file?.path;
-		if (!targetCanvas || !fromFilePath || !toFilePath || !canvasPath) return;
+		const canvasFile = targetCanvas?.view?.file;
+		if (!targetCanvas || !fromFilePath || !toFilePath || !canvasFile) return;
 
-		let entry = this.pendingEdgeRemovals.get(canvasPath);
+		let entry = this.pendingEdgeRemovals.get(canvasFile);
 		if (!entry) {
 			entry = { canvas: targetCanvas, byFrom: new Map() };
-			this.pendingEdgeRemovals.set(canvasPath, entry);
+			this.pendingEdgeRemovals.set(canvasFile, entry);
+		} else {
+			// The tab may have been reopened (new Canvas instance) since the first enqueue: keep the latest live one.
+			entry.canvas = targetCanvas;
 		}
 		const { byFrom } = entry;
 		let toSet = byFrom.get(fromFilePath);
@@ -665,24 +669,28 @@ export class FrontmatterSync {
 		this.pendingEdgeRemovals.clear();
 		if (pending.length === 0) return;
 
-		for (const [canvasPath, { canvas, byFrom: removalsByFromPath }] of pending) {
+		for (const [canvasFile, { canvas, byFrom: removalsByFromPath }] of pending) {
 			if (this.unloaded || !this.plugin.settings.enableFrontmatter) return;
 
-			let canvasName: string;
+			// Deleted since enqueue: the trash handler owns its properties.
+			if (isDeletedFile(canvasFile) || this.plugin.app.vault.getFileByPath(canvasFile.path) !== canvasFile) continue;
 			let data: unknown;
-			const liveFile = canvas.view?.file;
-			if (liveFile?.path === canvasPath) {
-				canvasName = liveFile.basename;
+			if (canvas.view?.file === canvasFile) {
 				data = canvas.getData();
 			} else {
 				// Tab closed/switched since enqueue: unloading the view saved it, so the file is current.
 				// A stale read still lists the edge → link kept; never strips a valid one.
-				const canvasFile = this.plugin.app.vault.getFileByPath(canvasPath);
-				if (!canvasFile) continue; // deleted/renamed: those handlers own its properties
-				canvasName = canvasFile.basename;
-				data = parseJsonUnknown(await this.plugin.app.vault.read(canvasFile));
+				try {
+					data = parseJsonUnknown(await this.plugin.app.vault.read(canvasFile));
+				} catch (error) {
+					// Unreadable or mid-write: keep the links (never strip a valid one) and go on with the other canvases.
+					console.error("Enhanced Canvas: Failed to read canvas for edge removal", canvasFile.path, error);
+					continue;
+				}
 				if (this.unloaded || !this.plugin.settings.enableFrontmatter) return;
 			}
+			// Read after the await: a rename since enqueue (or during the read) changed it, and the key must match.
+			const canvasName = canvasFile.basename;
 			const nodes = isRecord(data) && Array.isArray(data.nodes) ? (data.nodes as unknown[]) : [];
 			const edges = isRecord(data) && Array.isArray(data.edges) ? (data.edges as unknown[]) : [];
 
