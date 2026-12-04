@@ -391,6 +391,8 @@ are safe.
   wraps search view `startSearch`, result list `addResult`, and query prototype
   `match` — handing image/PDF OCR text in as a note (`Object.create(file)` with
   `extension: 'md'`) and inserting `.ec-search-thumb` `<img>` after `selfEl`.
+  `startSearch` calls `refresh()` at most once per `CORE_SEARCH_REFRESH_MS` (30 s),
+  so other devices' synced text can take up to 30 s to show in core search.
 - `OcrIndexStore.ts` — IndexedDB wrapper for `ImageTextSearch`'s index: `open`,
   `close`, `readAll` (a cursor, not `getAll()`, which returns the ~100 MB store in
   one IPC message), one-transaction `write(puts, dels, {clear, migrated})`, `delete`,

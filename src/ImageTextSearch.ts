@@ -47,6 +47,7 @@ const REBUILD_ID = 'rebuild-image-text-index';
 const UNLOCK_ID = 'unlock-pdfs-for-text-search';
 const REMOVE_BUILTIN_ID = 'remove-builtin-ocr-files';
 const SCAN_DEBOUNCE_MS = 400;
+const CORE_SEARCH_REFRESH_MS = 30_000;
 
 const DOWNLOAD_FAILED: Record<Exclude<DownloadResult, 'ok'>, string> = {
     network: 'Couldn\'t download built-in OCR. Check your connection, or your network may block github.com.',
@@ -225,13 +226,25 @@ export class ImageTextSearch implements ImageTextModalHost {
         const viewProto = Reflect.getPrototypeOf(view);
         if (!isSearchDomProto(domProto) || !isSearchViewProto(viewProto)) return false;
 
+        const joinedCache = new WeakMap<OcrLine[], string>();
         const ocr = (f: TFile) => {
-            const t = this.inCoreSearch && isIndexedFile(f) ? this.textOf(f.path) : null;
-            return t ? t.lines.map((l) => l[0]).join('\n') : null;
+            const l = this.inCoreSearch && isIndexedFile(f) ? this.entryOf(f.path, f)?.l : undefined;
+            if (!l) return null;
+            let text = joinedCache.get(l);
+            if (text === undefined) joinedCache.set(l, text = l.map((x) => x[0]).join('\n'));
+            return text;
         };
         const { plugin } = this;
         const active = () => this.inCoreSearch;
-        const refresh = () => { if (active()) void this.refresh(); };
+        let lastRefresh = 0;
+        // ponytail: other devices' synced text can lag up to 30 s in core search; refresh on sync events if that matters
+        const refresh = () => {
+            if (!active()) return;
+            const now = Date.now();
+            if (now - lastRefresh < CORE_SEARCH_REFRESH_MS) return;
+            lastRefresh = now;
+            void this.refresh();
+        };
 
         plugin.register(around(domProto, {
             addResult: (next) => function (this: unknown, file: TFile, result: unknown, content: string, ...rest: unknown[]) {
