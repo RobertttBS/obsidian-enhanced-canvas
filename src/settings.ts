@@ -3,6 +3,8 @@ export interface EnhancedCanvasSettings {
     previousRelease: string;
     enableFrontmatter: boolean;
     enableCustomCSS: boolean;
+    /** Auto-write edge labels into the source note's properties when a canvas is saved. */
+    enableEdgeLabelProperties: boolean;
 
     defaultTextNodeWidth: number;
     defaultTextNodeHeight: number;
@@ -24,6 +26,7 @@ export const DEFAULT_SETTINGS: EnhancedCanvasSettings = {
     previousRelease: "0.0.0",
     enableFrontmatter: true,
     enableCustomCSS: true,
+    enableEdgeLabelProperties: false,
 
     defaultTextNodeWidth: 250,
     defaultTextNodeHeight: 60,
