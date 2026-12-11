@@ -26,7 +26,7 @@ type DimensionSettingKey =
 // both — mirrors SettingDefinitionRender | SettingDefinitionControl.
 type SettingDef = { name: string; desc: string } & (
 	| { render: (setting: Setting) => void; control?: never }
-	| { control: { type: 'toggle'; key: 'autoResizeOnSplit' | 'chooseHeadingLevelOnSplit' }; render?: never }
+	| { control: { type: 'toggle'; key: 'autoResizeOnSplit' | 'chooseHeadingLevelOnSplit' | 'enableEdgeLabelProperties' }; render?: never }
 );
 type SettingGroupDef = { type: 'group'; heading: string; items: SettingDef[] };
 
@@ -171,6 +171,11 @@ export class EnhancedCanvasSettingTab extends PluginSettingTab {
 				name: 'Enable Frontmatter Synchronization',
 				desc: 'Adds a "canvas" property and a link for each edge to notes on a Canvas. Turning this off removes them.',
 				render: this.bindFrontmatterToggle,
+			},
+			{
+				name: 'Update properties from edge labels',
+				desc: 'When a Canvas is saved, an edge labelled "parent" from note A to note B adds a link to B in A\'s "parent" property. Only adds links, never removes them. The command "Update note properties from edge labels" does the same on demand.',
+				control: { type: 'toggle', key: 'enableEdgeLabelProperties' },
 			},
 			{
 				name: 'Hide properties in Canvas cards',

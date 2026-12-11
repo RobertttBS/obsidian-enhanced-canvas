@@ -16,6 +16,7 @@ import { ReleaseNotesModal } from './src/ReleaseNotesModal';
 import { registerCalloutImageResize } from './src/CalloutImageResize';
 import { getActiveCanvas, isRecord } from './src/CanvasUtils';
 import { FrontmatterSync, JsonNodeRef } from './src/FrontmatterSync';
+import { EdgeLabelProperties } from './src/EdgeLabelProperties';
 import {
 	createMissingEdgesFromLinks,
 	deleteEdges,
@@ -48,6 +49,7 @@ export default class EnhancedCanvas extends Plugin {
 	public canvasTagImport: CanvasTagImport = new CanvasTagImport(this);
 	public imageText: ImageTextSearch = new ImageTextSearch(this);
 	public frontmatterSync: FrontmatterSync = new FrontmatterSync(this);
+	public edgeLabels: EdgeLabelProperties = new EdgeLabelProperties(this);
 	public settings: EnhancedCanvasSettings = { ...DEFAULT_SETTINGS };
 	private unloaded = false;
 
@@ -114,6 +116,7 @@ export default class EnhancedCanvas extends Plugin {
 
 		this.registerPluginCommands();
 		this.frontmatterSync.register();
+		this.edgeLabels.register();
 		registerFocusCanvas(this);
 		this.registerCanvasExploder();
 		this.canvasTagImport.register();
@@ -191,6 +194,15 @@ export default class EnhancedCanvas extends Plugin {
 			checkCallback: this.ifActiveViewIsCanvas((canvas) => {
 				createMissingEdgesFromLinks(this.app, canvas);
 				optimizeEdgesBetweenSelectedNodes(canvas);
+			}),
+		});
+
+		this.addCommand({
+			id: 'edge-labels-to-properties',
+			name: 'Update note properties from edge labels',
+			checkCallback: this.ifActiveViewIsCanvas((canvas) => {
+				const file = canvas.view?.file;
+				if (file) void this.edgeLabels.syncCanvasFile(file, true, canvas.getData());
 			}),
 		});
 
