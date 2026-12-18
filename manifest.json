@@ -3,7 +3,7 @@
 	"name": "Enhanced Canvas",
 	"version": "1.0.45",
 	"minAppVersion": "1.8.7",
-	"description": "When creating links on Canvas, automatically add properties and Markdown links to notes. A command automatically creates canvas links based on Markdown links, and it adjusts all links to use the shortest path.",
+	"description": "Syncs Canvas cards and edges into note properties. Adds find in Canvas, text search in images and PDFs, split cards by headings, add notes by tag, and auto-resizing cards.",
 	"author": "RobertttBS",
 	"authorUrl": "https://github.com/RobertttBS/",
 	"fundingUrl": "https://buymeacoffee.com/robertttbs",
