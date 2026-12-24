@@ -58,8 +58,8 @@ them into `registerLazyPatcher`.
 
 ## Top 3 error sources (why "done" is easy to fake here)
 
-1. **No tests, no CI, no lint gate.** The only automated check is
-   `npx tsc --noEmit`. See `docs/agent/judgment.md` for the real done-bar.
+1. **Almost no tests, no CI.** Automated checks are `npx tsc --noEmit`,
+   `npm run lint`, and `npm test` (frontmatter sync only). See `docs/agent/judgment.md` for the real done-bar.
 2. **esbuild ignores type errors.** A passing `npm run dev` proves nothing about
    correctness. Run `npx tsc --noEmit` explicitly after edits.
 3. **Behavior only observable in Obsidian.** Canvas patches, frontmatter writes, and

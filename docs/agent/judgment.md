@@ -1,7 +1,7 @@
 # D. Judgment Rubrics — project layer
 
-Judgment rubrics for *this* repo, where the defining fact is: **there are no tests**, so the usual
-"run the suite" shortcut for "done" does not exist. Every rule below has a ✅ (do it)
+Judgment rubrics for *this* repo, where the defining fact is: **tests cover only frontmatter sync**
+(`npm test`, against a fake Obsidian API), so elsewhere "run the suite" proves nothing. Every rule below has a ✅ (do it)
 and a ❌ (don't) drawn from real situations here.
 
 ## 1. When it is actually done

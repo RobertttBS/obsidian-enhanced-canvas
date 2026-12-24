@@ -18,7 +18,9 @@ Deep detail lives in `docs/agent/`; read the relevant one when you're in that co
 - `npm run lint` — Obsidian's review rules (`eslint-plugin-obsidianmd`), passes
   clean (`0` errors, `0` warnings; no remaining `no-unsafe-*` findings). Run after
   edits and before a release.
-- No tests, no CI. Behavior is only observable by reloading in Obsidian.
+- `npm test` — `node:test` suite (Node 21+) for the frontmatter-sync invariants only
+  (`tests/`, fake Obsidian API). Run after touching `src/FrontmatterSync.ts` or the
+  frontmatter toggle. No CI; other behavior is only observable by reloading in Obsidian.
 
 ## Mental model
 
@@ -71,7 +73,7 @@ for Canvas internals. `randomId` in `src/utils.ts` over `Math.random()`.
 Project-specific working notes are in `docs/agent/`:
 
 - `diagnosis.md` — what wastes tokens / breaks in *this* repo (read once per new session).
-- `judgment.md` — what "done" means here (no tests → tsc + Obsidian reload).
+- `judgment.md` — what "done" means here (tsc + Obsidian reload; tests cover frontmatter sync only).
 - `maintenance.md` — how to safely update these docs and CLAUDE.md.
 
 Design records: `docs/design-ocr-index-per-device.md` (image/PDF text index; step 2
