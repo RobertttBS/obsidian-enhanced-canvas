@@ -18,6 +18,12 @@ Notes on a Canvas get a \`canvas\` property linking back to it, and an edge betw
 - **Try it:** drag a note into a Canvas, connect it to another note, then open the note's properties.
 - **Settings:** *Enable Frontmatter Synchronization* (turning it off removes every property this plugin added).
 
+### Edge labels to properties
+Label an edge between two notes (double-click the edge), and the label becomes a property on the note the edge starts from, linking to the note it points to. An edge labelled \`parent\` from A to B adds \`[[B]]\` to A's \`parent\` property. Links are only added, never removed.
+- **Where:** command *Update note properties from edge labels* in a Canvas.
+- **Automatic:** Settings → *Update properties from edge labels* applies labels whenever the Canvas is saved (off by default).
+- **Skipped:** labels that match a Canvas name, \`canvas\`, or contain characters like \`:\` or \`#\`.
+
 ### Focus card from links
 Click a Canvas link in a note's properties, backlinks, or search results, and the Canvas opens zoomed to that note's card.
 - **Try it:** click the \`canvas\` property of a note that's on a Canvas.
